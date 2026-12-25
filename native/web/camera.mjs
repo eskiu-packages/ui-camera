@@ -113,23 +113,30 @@ export function setup(ui) {
       let stream = null;
       // A chosen device (CameraDeviceView) wins over the facing.
       let device = '';
+      // The start asked for last: a stream a former one gets later (or after the view is gone)
+      // is stopped.
+      let turn = 0;
+      const stop = s => { if (s) s.getTracks().forEach(track => track.stop()); };
       const start = facing => {
-        if (stream) stream.getTracks().forEach(track => track.stop());
+        const mine = ++turn;
+        stop(stream);
+        stream = null;
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { emit('unavailable'); return; }
         const constraints = device ? {deviceId: {exact: device}} : {facingMode: facing === 'front' ? 'user' : 'environment'};
         navigator.mediaDevices.getUserMedia({video: constraints})
           .then(s => {
+            if (mine !== turn) { stop(s); return; }
             stream = s; video.srcObject = s; live = video;
             const settings = s.getVideoTracks()[0] ? s.getVideoTracks()[0].getSettings() : {};
             liveFront = device ? settings.facingMode === 'user' : facing === 'front';
             listDevices();
           })
-          .catch(error => emit(error && error.name === 'NotAllowedError' ? 'denied' : 'unavailable'));
+          .catch(error => mine === turn && emit(error && error.name === 'NotAllowedError' ? 'denied' : 'unavailable'));
       };
       let facing = 'back';
       // The first start waits a turn, so a "device" prop set with the view comes first.
       let started = false;
-      queueMicrotask(() => { if (!started) { started = true; start(facing); } });
+      queueMicrotask(() => { if (!started && turn === 0) { started = true; start(facing); } });
       return {
         element: video,
         set(name, value) {
@@ -137,7 +144,8 @@ export function setup(ui) {
           if (name === 'device' && (value || '') !== device) { device = value || ''; if (started) start(facing); }
         },
         dispose() {
-          if (stream) stream.getTracks().forEach(track => track.stop());
+          turn++;
+          stop(stream);
           if (live === video) live = null;
         },
       };

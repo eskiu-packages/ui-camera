@@ -20,6 +20,8 @@ jobs:
           echo "$HOME/.eskiu/bin" >> $GITHUB_PATH
       - name: Tests
         run: eskiuc test
+      - name: The web side
+        run: node tests/web/camera.mjs
       - name: API reference is current
         run: python3 -I tools/gen_api.py --check
       - name: Tests (-O2)

@@ -46,10 +46,19 @@ public final class CameraView extends TextureView implements TextureView.Surface
     private static Image latest, lent;
     private static boolean latestFront, posted;
     private static int latestSensor;
+    // Readers closed while an image of theirs was lent: closing them frees its planes, so they
+    // wait for the loan to end.
+    private static final java.util.ArrayList<ImageReader> retired = new java.util.ArrayList<>();
 
     private String facing = "back";
     // A Camera2 id (CameraDeviceView), or "" for `facing`'s.
     private String deviceId = "";
+    // The camera opens and closes on the main thread; openCamera answers later. `opening` is
+    // the turn it will answer (-1 for none); `turn` counts the closes, so an answer to an open that was closed since is known;
+    // `wanted` whether the camera should be on, to open again after such an answer.
+    private int opening = -1;
+    private boolean wanted;
+    private volatile int turn;
     private CameraDevice device;
     private CameraCaptureSession session;
     private ImageReader still;
@@ -69,14 +78,14 @@ public final class CameraView extends TextureView implements TextureView.Surface
                 if (name.equals("device")) {
                     if (value.equals(camera.deviceId)) return;
                     camera.deviceId = value;
-                    if (camera.device != null) { camera.close(); camera.open(); }
+                    camera.reopen();
                     return;
                 }
                 if (!name.equals("facing")) return;
                 String next = value.isEmpty() ? "back" : value;
                 if (next.equals(camera.facing)) return;
                 camera.facing = next;
-                if (camera.device != null) { camera.close(); camera.open(); }
+                camera.reopen();
             }
         });
     }
@@ -115,9 +124,18 @@ public final class CameraView extends TextureView implements TextureView.Surface
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) { close(); return true; }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
 
+    // Another camera or other options: again, also while it was still opening.
+    private void reopen() {
+        if (!isAvailable() || !isAttachedToWindow() || getWindowVisibility() != VISIBLE) return;
+        close();
+        open();
+    }
+
     @SuppressLint("MissingPermission")
     private void open() {
         if (thread != null) return;
+        wanted = true;
+        if (opening >= 0) return;
         if (getContext().checkSelfPermission(Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
         CameraManager manager = (CameraManager)getContext().getSystemService(Context.CAMERA_SERVICE);
         try {
@@ -154,14 +172,37 @@ public final class CameraView extends TextureView implements TextureView.Surface
                 frames.setOnImageAvailableListener(this::frameReady, handler);
                 fpsRange = frameRate(info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES), framesFps);
             }
+            int mine = turn;
+            opening = mine;
             manager.openCamera(chosen, new CameraDevice.StateCallback() {
-                @Override public void onOpened(CameraDevice opened) { device = opened; startPreview(); }
-                @Override public void onDisconnected(CameraDevice gone) { gone.close(); device = null; }
-                @Override public void onError(CameraDevice failed, int error) { failed.close(); device = null; EskiuCamera.emit("unavailable"); }
-            }, handler);
+                @Override public void onOpened(CameraDevice opened) {
+                    if (gone(opened, mine)) return;
+                    device = opened;
+                    handler.post(() -> startPreview(opened, mine));
+                }
+                @Override public void onDisconnected(CameraDevice lost) { if (!gone(lost, mine)) { lost.close(); close(); } }
+                @Override public void onError(CameraDevice failed, int error) {
+                    if (gone(failed, mine)) return;
+                    failed.close();
+                    close();
+                    EskiuCamera.emit("unavailable");
+                }
+            }, new Handler(android.os.Looper.getMainLooper()));
         } catch (CameraAccessException | RuntimeException error) {
+            opening = -1;
+            close();
             EskiuCamera.emit("unavailable");
         }
+    }
+
+    // The camera answered: whether the open it answers was closed meanwhile. That camera is
+    // closed, and opened again when it is wanted (with what changed since).
+    private boolean gone(CameraDevice camera, int mine) {
+        if (opening == mine) opening = -1;
+        if (mine == turn) return false;
+        camera.close();
+        if (wanted && thread == null) open();
+        return true;
     }
 
     // The largest size whose longer side is at most `limit`.
@@ -201,33 +242,36 @@ public final class CameraView extends TextureView implements TextureView.Surface
         return best;
     }
 
-    private void startPreview() {
+    // On the camera's thread, as the system takes a while to configure the streams.
+    private void startPreview(CameraDevice opened, int mine) {
         try {
             SurfaceTexture texture = getSurfaceTexture();
-            if (texture == null || device == null) return;
+            ImageReader stills = still, reader = frames;
+            if (texture == null || stills == null || mine != turn) return;
             texture.setDefaultBufferSize(preview.getWidth(), preview.getHeight());
             Surface surface = new Surface(texture);
-            CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+            CaptureRequest.Builder request = opened.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
             request.addTarget(surface);
-            java.util.List<Surface> targets = new java.util.ArrayList<>(Arrays.asList(surface, still.getSurface()));
-            if (frames != null) {
-                request.addTarget(frames.getSurface());
-                targets.add(frames.getSurface());
+            java.util.List<Surface> targets = new java.util.ArrayList<>(Arrays.asList(surface, stills.getSurface()));
+            if (reader != null) {
+                request.addTarget(reader.getSurface());
+                targets.add(reader.getSurface());
                 if (fpsRange != null) request.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange);
             }
-            device.createCaptureSession(targets, new CameraCaptureSession.StateCallback() {
+            opened.createCaptureSession(targets, new CameraCaptureSession.StateCallback() {
                 @Override public void onConfigured(CameraCaptureSession configured) {
-                    session = configured;
+                    if (mine != turn) return;
                     try {
                         request.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
                         configured.setRepeatingRequest(request.build(), null, handler);
-                    } catch (CameraAccessException | IllegalStateException error) { /* closed meanwhile */ }
-                    post(CameraView.this::crop);
+                    } catch (CameraAccessException | RuntimeException error) { return; /* closed meanwhile */ }
+                    session = configured;
+                    crop();
                 }
-                @Override public void onConfigureFailed(CameraCaptureSession failed) { EskiuCamera.emit("unavailable"); }
-            }, handler);
-        } catch (CameraAccessException | IllegalStateException error) {
-            EskiuCamera.emit("unavailable");
+                @Override public void onConfigureFailed(CameraCaptureSession failed) { if (mine == turn) EskiuCamera.emit("unavailable"); }
+            }, new Handler(android.os.Looper.getMainLooper()));
+        } catch (CameraAccessException | RuntimeException error) {
+            if (mine == turn) EskiuCamera.emit("unavailable");
         }
     }
 
@@ -303,7 +347,7 @@ public final class CameraView extends TextureView implements TextureView.Surface
         // A handler that went away may have left a post unanswered: post again with the next.
         synchronized (frameLock) { posted = false; }
         CameraView view = live;
-        if (changed && view != null && view.device != null) { view.close(); view.open(); }
+        if (changed && view != null) view.reopen();
     }
 
     // camera_native_frame_acquire: lends the waiting frame. `info` gets the layout of
@@ -356,22 +400,29 @@ public final class CameraView extends TextureView implements TextureView.Surface
         synchronized (frameLock) {
             if (lent != null && lent != latest) lent.close();
             lent = null;
+            for (ImageReader old : retired) old.close();
+            retired.clear();
         }
     }
 
     private void close() {
+        wanted = false;
+        turn++;
         if (session != null) { session.close(); session = null; }
         if (device != null) { device.close(); device = null; }
         if (still != null) { still.close(); still = null; }
         if (frames != null) {
             ImageReader reader = frames;
+            boolean borrowed;
             synchronized (frameLock) {
+                borrowed = lent != null;
+                if (borrowed) retired.add(reader);
                 frames = null;
                 if (latest != null && latest != lent) latest.close();
                 latest = null;
                 posted = false;
             }
-            reader.close();
+            if (!borrowed) reader.close();
         }
         if (thread != null) { thread.quitSafely(); thread = null; }
     }

@@ -3,6 +3,16 @@
 All notable changes to this package are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Web: a camera changed quickly shows the last one asked for and turns the other off, and a view
+  unmounted before the browser answers leaves no camera on.
+- Android: changing the camera or the frames while it opens takes effect; leaving while it opens
+  no longer leaves the camera on.
+- Android: a frame lent to a handler stays readable when the camera closes meanwhile.
+
 ## [0.3.1] - 2026-12-24
 
 ### Changed
