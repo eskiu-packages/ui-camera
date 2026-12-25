@@ -1,4 +1,4 @@
 # eskiu.lock: written by eskiuc (eskiuc fetch updates it); do not edit.
 camera	path	../..
 snap	root	.
-ui	git	https://github.com/eskiu-packages/ui	v0.7.0	7401cf032e1b9e3c145f08353be0c54daaa460de
+ui	git	https://github.com/eskiu-packages/ui	v0.8.1	ab513021490ce6c94a1b90988b6916075c98a873
