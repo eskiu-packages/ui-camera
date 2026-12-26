@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://github.com/eskiu-packages/ui-camera/actions/workflows/ci.yml"><img src="https://github.com/eskiu-packages/ui-camera/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/version-0.3.0-6448d4" alt="Version 0.3.0">
+  <img src="https://img.shields.io/badge/version-0.3.2-6448d4" alt="Version 0.3.2">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
@@ -46,7 +46,7 @@ live in a `CameraView` and captures what it shows. Each photo comes back as a JP
 In an app made with `ui new`:
 
 ```bash
-eskiuc add camera --git https://github.com/eskiu-packages/ui-camera --rev v0.3.1
+eskiuc add camera --git https://github.com/eskiu-packages/ui-camera --rev v0.3.2
 ```
 
 Its `ui.toml` brings AVFoundation and PhotosUI with a camera usage text on iOS, AVFoundation

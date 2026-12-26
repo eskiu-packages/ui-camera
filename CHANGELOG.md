@@ -5,6 +5,12 @@ All notable changes to this package are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-25
+
+### Changed
+
+- Depends on ui 0.9.0.
+
 ### Fixed
 
 - iOS and macOS: a `CameraDeviceView` whose camera failed starts when another one is chosen.
@@ -14,7 +20,7 @@ All notable changes to this package are documented in this file. The format is b
   no longer leaves the camera on.
 - Android: a frame lent to a handler stays readable when the camera closes meanwhile.
 
-## [0.3.1] - 2026-12-24
+## [0.3.1]
 
 ### Changed
 
