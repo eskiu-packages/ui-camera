@@ -160,6 +160,7 @@ int camera_native_devices(char *out, int capacity) {
 // The live view: a session on the chosen camera, its preview filling the view (cropped).
 @interface EskiuCameraView : UIView <AVCapturePhotoCaptureDelegate, AVCaptureVideoDataOutputSampleBufferDelegate>
 @property(nonatomic, strong) AVCaptureSession *session;
+@property(nonatomic) BOOL shown;   // on screen and allowed: its props start it, also after a camera that failed
 @property(nonatomic, strong) AVCaptureVideoDataOutput *frames;
 @property(nonatomic) BOOL front;
 @property(nonatomic, strong) AVCapturePhotoOutput *output;
@@ -243,8 +244,8 @@ static __weak EskiuCameraView *live;
     [super didMoveToWindow];
     if (self.window) {
         live = self;
-        withCamera(^{ if (self.window) [self start]; });
-    } else [self stop];
+        withCamera(^{ if (self.window) { self.shown = YES; [self start]; } });
+    } else { self.shown = NO; [self stop]; }
 }
 - (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample fromConnection:(AVCaptureConnection *)connection {
     CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
@@ -362,10 +363,10 @@ UI_NATIVE_SETUP(camera) {
         EskiuCameraView *camera = (EskiuCameraView *)view;
         if ([name isEqualToString:@"facing"] && ![value isEqualToString:camera.facing]) {
             camera.facing = value.length ? value : @"back";
-            if (camera.session) [camera start];
+            if (camera.shown) [camera start];
         } else if ([name isEqualToString:@"device"] && ![value isEqualToString:camera.deviceId ?: @""]) {
             camera.deviceId = value;
-            if (camera.session) [camera start];
+            if (camera.shown) [camera start];
         }
     });
 }

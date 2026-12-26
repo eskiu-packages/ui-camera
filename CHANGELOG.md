@@ -7,6 +7,7 @@ All notable changes to this package are documented in this file. The format is b
 
 ### Fixed
 
+- iOS and macOS: a `CameraDeviceView` whose camera failed starts when another one is chosen.
 - Web: a camera changed quickly shows the last one asked for and turns the other off, and a view
   unmounted before the browser answers leaves no camera on.
 - Android: changing the camera or the frames while it opens takes effect; leaving while it opens
